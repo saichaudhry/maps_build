@@ -14,6 +14,9 @@ docker compose up -d              # Valhalla :8002 (first run builds PA tiles, ~
 npm install && npm run dev        # http://localhost:3000
 ```
 
+**Quick look without Docker:** `npm run preview`, then open http://localhost:3100. It routes through the
+public FOSSGIS Valhalla server (fair-use, demos only) and Photon. Click the map to set start and destination.
+
 | Endpoint | Purpose |
 |---|---|
 | `GET /health` | config / dependency flags |

@@ -39,7 +39,7 @@ interface ValhallaManeuver {
 }
 interface ValhallaLeg {
   shape: string;
-  maneuvers: ValhallaManeuver[];
+  maneuvers?: ValhallaManeuver[];
   summary: { time: number; length: number };
 }
 interface ValhallaRouteResponse {
@@ -86,7 +86,8 @@ export async function route(
     locations: locations.map((l) => ({ lat: l.lat, lon: l.lon, type: "break" })),
     ...costingFor(mode),
     units: "kilometers",
-    directions_options: { units: "kilometers", narrative: false },
+    // "maneuvers" keeps the maneuver list (needed for turn counts) but skips instruction text.
+    directions_options: { units: "kilometers", directions_type: "maneuvers" },
     ...(toValhallaDateTime(departAt) ? { date_time: toValhallaDateTime(departAt) } : {}),
   };
   const data = await postJson<ValhallaRouteResponse>("/route", body);
@@ -96,7 +97,7 @@ export async function route(
   let maneuverCount = 0;
   const points: LatLng[] = [];
   for (const leg of legs) {
-    for (const m of leg.maneuvers) {
+    for (const m of leg.maneuvers ?? []) {
       maneuverCount++;
       if (LEFT_TURN_TYPES.has(m.type)) leftTurns++;
     }

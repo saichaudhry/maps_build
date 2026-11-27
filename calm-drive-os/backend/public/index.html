@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Calm Drive Preview</title>
+<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" />
+<style>
+  :root { --bg:#f6f5f2; --panel:#ffffffee; --ink:#1f2a2a; --muted:#6b7676; --calm:#4a8f87; --fast:#8a8f93; --warn:#b5651d; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#121616; --panel:#1b2121ee; --ink:#e7eeee; --muted:#93a0a0; } }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.4 -apple-system, system-ui, sans-serif; background:var(--bg); color:var(--ink); }
+  #map { position:fixed; inset:0; }
+  #panel { position:fixed; top:16px; left:16px; width:min(360px, calc(100vw - 32px)); max-height:calc(100vh - 32px); overflow:auto;
+           background:var(--panel); backdrop-filter:blur(8px); border-radius:16px; padding:16px; box-shadow:0 6px 24px #0003; }
+  h1 { font-size:16px; margin:0 0 4px; } .muted { color:var(--muted); font-size:12px; }
+  .row { display:flex; gap:8px; align-items:center; margin-top:10px; flex-wrap:wrap; }
+  button { border:0; border-radius:10px; padding:8px 12px; background:var(--calm); color:#fff; font-weight:600; cursor:pointer; }
+  button.secondary { background:transparent; color:var(--ink); border:1px solid var(--muted); }
+  input { flex:1; min-width:0; padding:7px 9px; border-radius:8px; border:1px solid var(--muted); background:transparent; color:var(--ink); }
+  .card { border-radius:12px; padding:10px; margin-top:10px; border:2px solid transparent; background:#8881; cursor:pointer; }
+  .card.sel { border-color:var(--calm); } .card .t { font-weight:700; } .card .band { font-size:20px; font-variant-numeric:tabular-nums; }
+  .err { color:#c0392b; margin-top:8px; } .ok { color:var(--calm); } .tight { color:var(--warn); }
+  ol { padding-left:18px; margin:6px 0; }
+</style>
+</head>
+<body>
+<div id="map"></div>
+<div id="panel">
+  <h1>Calm Drive · preview</h1>
+  <div class="muted" id="hint">Click the map to set <b>start</b>, then <b>destination</b>.</div>
+  <div id="routes"></div>
+  <div class="row"><label>Arrive by</label><input id="deadline" type="datetime-local" /><button id="leaveBtn" class="secondary">Leave when?</button></div>
+  <div id="leave"></div>
+  <div class="row"><input id="errands" placeholder="Errands, e.g. CVS then coffee" /><button id="errBtn" class="secondary">Add</button></div>
+  <div id="errOut"></div>
+  <div class="row"><button id="reset" class="secondary">Reset</button></div>
+  <div id="msg"></div>
+</div>
+<script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+<script>
+const $ = (id) => document.getElementById(id);
+const fmt = (iso) => new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+const mins = (s) => Math.round(s / 60);
+let origin = null, dest = null, plan = null, selected = "calm", markers = [];
+
+function decode6(str) {
+  const pts = []; let i = 0, lat = 0, lon = 0;
+  while (i < str.length) {
+    for (const k of [0, 1]) {
+      let r = 0, s = 0, b;
+      do { b = str.charCodeAt(i++) - 63; r |= (b & 31) << s; s += 5; } while (b >= 32);
+      const d = r & 1 ? ~(r >> 1) : r >> 1; if (k === 0) lat += d; else lon += d;
+    }
+    pts.push([lon / 1e6, lat / 1e6]);
+  }
+  return pts;
+}
+
+const map = new maplibregl.Map({
+  container: "map",
+  style: "https://tiles.openfreemap.org/styles/positron",
+  center: [-79.97, 40.442], zoom: 12,
+});
+map.on("load", () => {
+  for (const [id, color, w] of [["alt", "#8a8f93", 5], ["main", "#4a8f87", 7]]) {
+    map.addSource(id, { type: "geojson", data: { type: "FeatureCollection", features: [] } });
+    map.addLayer({ id, type: "line", source: id, paint: { "line-color": color, "line-width": w, "line-opacity": id === "alt" ? 0.6 : 1 },
+                   layout: { "line-cap": "round", "line-join": "round" } });
+  }
+});
+
+function setLine(id, shape) {
+  const coords = shape ? decode6(shape) : [];
+  map.getSource(id).setData({ type: "FeatureCollection", features: coords.length > 1 ? [{ type: "Feature", geometry: { type: "LineString", coordinates: coords }, properties: {} }] : [] });
+  return coords;
+}
+function marker(ll, color, label) {
+  const m = new maplibregl.Marker({ color }).setLngLat([ll.lon, ll.lat]).setPopup(new maplibregl.Popup().setText(label)).addTo(map);
+  markers.push(m);
+}
+function msg(t, cls = "err") { $("msg").className = cls; $("msg").textContent = t || ""; }
+
+async function post(path, body) {
+  const res = await fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  const json = await res.json();
+  if (!res.ok) throw new Error(json.detail || json.error || res.statusText);
+  return json;
+}
+
+function renderPlan() {
+  const card = (m) => {
+    const r = plan[m], b = r.band;
+    return `<div class="card ${selected === m ? "sel" : ""}" data-mode="${m}">
+      <div class="t">${m === "calm" ? "Calm" : "Fastest"} ${plan.recommended === m ? "★ recommended" : ""}</div>
+      <div class="band">${mins(b.eta50Sec)}–${mins(b.eta90Sec)} min</div>
+      <div class="muted">${(r.distanceM / 1000).toFixed(1)} km · ${r.maneuverCount} maneuvers · ${r.leftTurns} left turns · ETA50–ETA90 (${b.source})</div></div>`;
+  };
+  $("routes").innerHTML = card("calm") + card("fastest") + `<div class="muted" style="margin-top:6px">${plan.reason}</div>`;
+  document.querySelectorAll(".card").forEach((el) => el.onclick = () => { selected = el.dataset.mode; drawPlan(); });
+}
+function drawPlan() {
+  renderPlan();
+  const main = setLine("main", plan[selected].shape);
+  setLine("alt", plan[selected === "calm" ? "fastest" : "calm"].shape);
+  const b = main.reduce((bb, c) => bb.extend(c), new maplibregl.LngLatBounds(main[0], main[0]));
+  map.fitBounds(b, { padding: { top: 60, bottom: 60, left: 420, right: 60 } });
+}
+
+map.on("click", async (e) => {
+  const ll = { lat: e.lngLat.lat, lon: e.lngLat.lng };
+  if (!origin) { origin = ll; marker(ll, "#4a8f87", "Start"); $("hint").innerHTML = "Now click your <b>destination</b>."; return; }
+  if (dest) return;
+  dest = ll; marker(ll, "#1f2a2a", "Destination"); $("hint").textContent = "Routing…";
+  try {
+    plan = await post("/plan", { origin, destination: dest });
+    selected = plan.recommended; drawPlan(); $("hint").textContent = "Click a card to switch routes."; msg("");
+  } catch (err) { msg(err.message); $("hint").textContent = "Routing failed. Reset and try again."; }
+});
+
+$("leaveBtn").onclick = async () => {
+  if (!origin || !dest) return msg("Set start and destination first");
+  const v = $("deadline").value; if (!v) return msg("Pick an arrival time");
+  try {
+    const r = await post("/leave-time", { origin, destination: dest, deadline: new Date(v).toISOString(), mode: selected });
+    $("leave").innerHTML = r.feasible
+      ? `<div class="ok" style="margin-top:8px"><b>Leave at ${fmt(r.leaveAt)}</b>. Likely there ${fmt(r.arriveBy50)}, 90% sure by ${fmt(r.arriveBy90)}.</div>`
+      : `<div class="tight" style="margin-top:8px"><b>Leave now</b>. 90% arrival ${fmt(r.arriveBy90)}, about ${mins(r.expectedLateSec || 0)} min late.</div>`;
+    msg("");
+  } catch (err) { msg(err.message); }
+};
+
+$("errBtn").onclick = async () => {
+  if (!origin || !dest) return msg("Set start and destination first");
+  const text = $("errands").value.trim(); if (!text) return;
+  $("errOut").innerHTML = '<div class="muted">Finding stops…</div>';
+  try {
+    const r = await post("/errands", { origin, destination: dest, text, mode: selected });
+    if (r.route) setLine("main", r.route.shape);
+    r.stops.forEach((s, i) => marker(s.place.location, "#b5651d", `${i + 1}. ${s.place.name}`));
+    $("errOut").innerHTML = `<ol>${r.stops.map((s) => `<li>${s.place.name} <span class="muted">(+${mins(s.arriveOffsetSec)} min, ${s.place.source})</span></li>`).join("")}</ol>
+      <div class="muted">Total ${mins(r.totalSec)} min vs ${mins(r.directSec)} direct · parsed by ${r.parsedBy}${r.unmatched.length ? ` · not found nearby: ${r.unmatched.map((e) => e.query).join(", ")}` : ""}</div>`;
+    msg("");
+  } catch (err) { $("errOut").innerHTML = ""; msg(err.message); }
+};
+
+$("reset").onclick = () => {
+  origin = dest = plan = null; markers.forEach((m) => m.remove()); markers = [];
+  setLine("main", null); setLine("alt", null);
+  $("routes").innerHTML = $("leave").innerHTML = $("errOut").innerHTML = ""; msg("");
+  $("hint").innerHTML = "Click the map to set <b>start</b>, then <b>destination</b>.";
+};
+
+const d = new Date(Date.now() + 90 * 60000); d.setSeconds(0, 0);
+$("deadline").value = new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+</script>
+</body>
+</html>

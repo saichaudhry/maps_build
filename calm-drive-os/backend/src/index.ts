@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { serve } from "@hono/node-server";
 import { Hono } from "hono";
 import { cors } from "hono/cors";
@@ -67,6 +68,9 @@ app.onError((err, c) => {
   console.error(err);
   return c.json({ error: "internal_error", detail: err.message }, 502);
 });
+
+/** Browser preview of the backend (map + routes); not part of the iOS app. */
+app.get("/", async (c) => c.html(await readFile(new URL("../public/index.html", import.meta.url), "utf8")));
 
 app.get("/health", (c) =>
   c.json({

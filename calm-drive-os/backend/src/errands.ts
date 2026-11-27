@@ -200,6 +200,15 @@ function corridorDistanceM(p: LatLng, corridor: LatLng[]): number {
   return best;
 }
 
+// Photon is name-based text search; an OSM tag filter keeps "gas station" from matching buildings.
+const PHOTON_TAG: Partial<Record<ErrandCategory, string>> = {
+  grocery: "shop:supermarket", pharmacy: "amenity:pharmacy", fuel: "amenity:fuel", bank: "amenity:bank",
+  atm: "amenity:atm", post_office: "amenity:post_office", cafe: "amenity:cafe", hardware: "shop:hardware",
+  convenience: "shop:convenience", dry_cleaning: "shop:dry_cleaning", laundry: "shop:laundry", pet: "shop:pet",
+  library: "amenity:library", car_wash: "amenity:car_wash", charging_station: "amenity:charging_station",
+  restaurant: "amenity:restaurant", fast_food: "amenity:fast_food",
+};
+
 async function photonCandidates(errand: Errand, corridor: LatLng[], corridorM: number): Promise<Place[]> {
   const mid = corridor[Math.floor(corridor.length / 2)];
   if (!mid) return [];
@@ -208,6 +217,16 @@ async function photonCandidates(errand: Errand, corridor: LatLng[], corridorM: n
   url.searchParams.set("lat", String(mid.lat));
   url.searchParams.set("lon", String(mid.lon));
   url.searchParams.set("limit", "15");
+  const tag = PHOTON_TAG[errand.category];
+  if (tag) url.searchParams.set("osm_tag", tag);
+  // Restrict to the corridor's bounding box, padded by the corridor width (~111 km per degree).
+  const pad = corridorM / 111_000;
+  const lats = corridor.map((p) => p.lat);
+  const lons = corridor.map((p) => p.lon);
+  url.searchParams.set(
+    "bbox",
+    [Math.min(...lons) - pad, Math.min(...lats) - pad, Math.max(...lons) + pad, Math.max(...lats) + pad].join(","),
+  );
   try {
     const res = await fetch(url, {
       headers: { "user-agent": "calm-drive-os/0.1" },
