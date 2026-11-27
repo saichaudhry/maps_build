@@ -314,8 +314,11 @@ export function solveErrandTsp({ matrix, groups, dwellSec }: TspInput): TspResul
   }
 
   const full = (1 << E) - 1;
+  // Safety valve: the search runs on the event loop, so cap work and keep the incumbent.
+  let budget = 2_000_000;
 
   const dfs = (cur: number, mask: number, cost: number, order: number[], errandOrder: number[]) => {
+    if (--budget < 0) return;
     if (mask === full) {
       const total = cost + d(cur, dest);
       if (Number.isFinite(total) && (!best || total < best.cost)) {

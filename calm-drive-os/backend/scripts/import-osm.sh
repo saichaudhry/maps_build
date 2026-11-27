@@ -21,7 +21,7 @@ TMP_DIR="$(cd "$TMP_DIR" && pwd)"
 PBF_FILE="$TMP_DIR/region.osm.pbf"
 
 osmium() {
-  docker run --rm -v "$TMP_DIR:/data" -w /data "$OSMIUM_IMAGE" osmium "$@"
+  docker run --rm --entrypoint osmium -v "$TMP_DIR:/data" -w /data "$OSMIUM_IMAGE" "$@"
 }
 
 psql_exec() {

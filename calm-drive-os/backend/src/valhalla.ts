@@ -82,11 +82,8 @@ export async function route(
 ): Promise<RouteResult> {
   if (locations.length < 2) throw new Error("route needs at least 2 locations");
   const body = {
-    locations: locations.map((l, i) => ({
-      lat: l.lat,
-      lon: l.lon,
-      type: i === 0 || i === locations.length - 1 ? "break" : "break_through",
-    })),
+    // Every location is a real stop (errands park), so all are "break".
+    locations: locations.map((l) => ({ lat: l.lat, lon: l.lon, type: "break" })),
     ...costingFor(mode),
     units: "kilometers",
     directions_options: { units: "kilometers", narrative: false },
